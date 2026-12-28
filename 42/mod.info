@@ -1,0 +1,12 @@
+name=LX ra's Body Mod Split-Screen Fix [B42]
+id=LX_RasBodySplit
+author=litoxperaloca
+description=[EN] Split-screen and gamepad fixes for ra's Body Mod, two players with a controller each. Player 2 comes back complete: The original only rebuilds player 1's body when a save is loaded. Any saved character that joins later now gets theirs, with the skin and hair they had. Hair and beard grow on everyone: Daily growth only ran for one player. Visual adjustments per player: A female player joining switched off the crouch adjustments of the other one, and the start-up calibration always ran on player 1. Lighter fights: The whole body was recalculated on every blood or dirt stain. The first one is still shown at once; the rest are grouped, four times per second at most. Nothing of ra's Body Mod is redistributed: its files are read from your installed copy and patched in memory. If an update changes a snippet, that patch is skipped with a note in console.txt. Must load AFTER it.
+description=<LINE>
+description=[ES] Arreglos de pantalla dividida y mando para ra's Body Mod, dos jugadores con un mando cada uno. El jugador 2 vuelve completo: El original solo rearma el cuerpo del jugador 1 al cargar la partida. Ahora todo personaje guardado que entra después recibe el suyo, con la piel y el vello que tenía. El vello y la barba les crecen a todos: El crecimiento diario corría para un solo jugador. Ajustes visuales por jugador: Que entrara una jugadora apagaba los ajustes de agacharse del otro, y la calibración inicial corría siempre sobre el jugador 1. Peleas más livianas: El cuerpo entero se recalculaba con cada mancha de sangre o suciedad. La primera se sigue viendo en el acto; las demás se juntan, cuatro veces por segundo como máximo. No se redistribuye nada de ra's Body Mod: sus archivos se leen de tu copia instalada y se parchean en memoria. Si una actualización cambia un fragmento, ese parche se omite y se avisa en console.txt. Debe cargar DESPUÉS.
+modversion=1.0.0
+versionMin=42.21
+poster=poster.png
+icon=icon.png
+require=\rasBodyMod
+loadModAfter=\rasBodyMod
