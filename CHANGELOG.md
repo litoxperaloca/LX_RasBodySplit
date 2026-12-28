@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.1.0
+
+### Added
+
+- Character screen with a gamepad: the body hair button can be reached, and the menu to shave a short beard opens ready to use.
+- Character creation with a gamepad: the body hair panel can be reached and used. X removes all clothes while you are in the clothing panel.
+- Turning in place with the stick gets the same visual adjustment as with the keyboard.
+- A notice on screen when an update of ra's Body Mod changed something this mod patches.
+
+### Fixed
+
+- Sitting: the adjustment looked at player 1 to know when anyone stood up, and never started when sitting down from the stick menu. It now follows each player.
+- Sit-ups: when one player stopped, the other one could keep the wrong model. Cancelling from the exercise window acted on player 1.
+- With two gamepads, the keyboard no longer changes player 1's model; if player 2 is the one on the keyboard, the keys are theirs.
+- Grouping stains could make the game skip another mod's update for one frame.
+
 ## v1.0.0
 
 First version.

@@ -1,128 +1,15 @@
 --[[
     LX_RasBodySplit - nucleo (global LXRB)
 
-    1) Cargador de parches: cada archivo de este mod que vive en la MISMA ruta que uno
-       de ra's Body Mod lee el ORIGINAL instalado, aplica reemplazos literales
-       verificados y ejecuta el resultado en memoria. Nada del autor se redistribuye ni
-       se pisa en disco. Si el original cambia y un parche no encaja, ese parche se omite,
-       se avisa en console.txt y el resto sigue andando. Si no esta activo, no hace nada.
-    2) Ayudas de pantalla dividida que usan esos parches.
+    Los archivos de este mod que viven en la MISMA ruta que uno de ra's Body Mod leen el ORIGINAL
+    instalado, le aplican reemplazos literales verificados y lo ejecutan en memoria (LXRB_Patch).
+    Nada del autor se redistribuye ni se pisa en disco. Aca estan las ayudas de pantalla dividida y
+    de mando que usan esos parches.
 ]]
 
 LXRB = LXRB or {}
-LXRB.TARGET_MOD = "rasBodyMod"
-LXRB.VERSION = "1.0.0"
-LXRB.report = LXRB.report or {}
 
-local function log(text)
-    print("[LXRB] " .. tostring(text))
-end
-LXRB.log = log
-
--- =====================================================================
--- Cargador de parches de texto
--- =====================================================================
-
--- El original instalado pero apagado tambien se puede leer: hay que mirar la lista de activos.
-function LXRB.isTargetActive()
-    local mods = getActivatedMods()
-    return mods ~= nil and (mods:contains(LXRB.TARGET_MOD) or mods:contains("\\" .. LXRB.TARGET_MOD))
-end
-
-local function readModFile(modId, rel)
-    local ok, reader = pcall(getModFileReader, modId, rel, false)
-    if not ok or not reader then return nil end
-    local lines = {}
-    local line = reader:readLine()
-    while line ~= nil do
-        lines[#lines + 1] = line
-        line = reader:readLine()
-    end
-    reader:close()
-    return table.concat(lines, "\n") .. "\n"
-end
-
-local function escapePattern(s)
-    return (string.gsub(s, "[%^%$%(%)%%%.%[%]%*%+%-%?]", function(c) return "%" .. c end))
-end
-
--- Reemplazo literal (sin patrones). Devuelve texto nuevo y cantidad de reemplazos.
-local function plainReplace(src, find, repl)
-    local pat = escapePattern(find)
-    local parts, pos, count = {}, 1, 0
-    while true do
-        local s, e = string.find(src, pat, pos)
-        if not s then break end
-        parts[#parts + 1] = string.sub(src, pos, s - 1)
-        parts[#parts + 1] = repl
-        pos = e + 1
-        count = count + 1
-    end
-    parts[#parts + 1] = string.sub(src, pos)
-    return table.concat(parts), count
-end
-
--- Los parches con el mismo `group` dependen entre si: entran todos o ninguno.
-local function applyPatches(src, patches)
-    local text, applied, skipped, done = src, {}, {}, {}
-    for index, p in ipairs(patches) do
-        if not done[index] then
-            local batch = { index }
-            if p.group then
-                for other = index + 1, #patches do
-                    if patches[other].group == p.group then batch[#batch + 1] = other end
-                end
-            end
-            local trial, problem = text, nil
-            for _, i in ipairs(batch) do
-                local q = patches[i]
-                local changed, n = plainReplace(trial, q.find, q.repl)
-                if n ~= (q.count or 1) then
-                    problem = q.id .. " (encontrado " .. n .. ", esperado " .. (q.count or 1) .. ")"
-                    break
-                end
-                trial = changed
-            end
-            for _, i in ipairs(batch) do
-                done[i] = true
-                if problem == nil then applied[#applied + 1] = patches[i].id end
-            end
-            if problem == nil then
-                text = trial
-            else
-                skipped[#skipped + 1] = (p.group and ("grupo " .. p.group .. ": ") or "") .. problem
-            end
-        end
-    end
-    return text, applied, skipped
-end
-LXRB._applyPatches = applyPatches -- expuesto para las pruebas
-
--- rel: ruta dentro del original. Devuelve lo mismo que el original (sus modulos usan require).
-function LXRB.LoadPatched(rel, patches)
-    if not LXRB.isTargetActive() then return nil end
-    local src = readModFile(LXRB.TARGET_MOD, rel)
-    if not src then
-        log("ERROR: no pude leer " .. rel .. " de " .. LXRB.TARGET_MOD .. " (archivo NO cargado)")
-        return nil
-    end
-    local patched, applied, skipped = applyPatches(src, patches)
-    local chunk, err = loadstring(patched, "@" .. LXRB.TARGET_MOD .. "/" .. rel)
-    if not chunk then
-        log("ERROR compilando " .. rel .. " parcheado: " .. tostring(err) .. " -> uso el ORIGINAL sin parches")
-        applied = {}
-        chunk, err = loadstring(src, "@" .. LXRB.TARGET_MOD .. "/" .. rel)
-        if not chunk then
-            log("ERROR compilando el original " .. rel .. ": " .. tostring(err))
-            return nil
-        end
-    end
-    LXRB.report[rel] = { applied = applied, skipped = skipped, total = #patches }
-    log(rel .. ": " .. #applied .. "/" .. #patches .. " parches OK"
-        .. (#skipped > 0 and (", OMITIDOS: " .. table.concat(skipped, "; ")) or ""))
-    if LXRB.DRY_RUN then return nil end -- solo lo usan las pruebas offline
-    return chunk()
-end
+require("LXRB_Patch").install(LXRB, require("LXRB_Target"), "LoadPatched")
 
 -- =====================================================================
 -- Jugadores locales
@@ -196,23 +83,29 @@ end
 LXRB.COALESCE_MS = 250
 
 function LXRB.coalesce(update)
-    local lastRun, pending, waiting = {}, {}, 0
+    local lastRun, pending, hooked = {}, {}, false
 
     local function run(num, player)
         lastRun[num] = getTimestampMs()
         update(player)
     end
 
+    -- El ajuste puede volver a avisar OnClothingUpdated y anotar otro pendiente mientras corre. Por
+    -- eso el evento se suelta al final y solo si no quedo nadie: sacarlo antes y volver a ponerlo
+    -- dentro del mismo OnTick hacia que el juego se saltara al siguiente de la lista.
     local function flush()
-        local now = getTimestampMs()
+        local now, left = getTimestampMs(), false
         for num = 0, 3 do
             local player = pending[num]
             if player and now - lastRun[num] >= LXRB.COALESCE_MS then
                 pending[num] = nil
-                waiting = waiting - 1
-                if waiting == 0 then Events.OnTick.Remove(flush) end
                 if getSpecificPlayer(num) == player and not player:isDead() then run(num, player) end
             end
+        end
+        for num = 0, 3 do left = left or pending[num] ~= nil end
+        if not left then
+            hooked = false
+            Events.OnTick.Remove(flush)
         end
     end
 
@@ -222,17 +115,155 @@ function LXRB.coalesce(update)
         if isClient() or isServer() or not player:isLocalPlayer() then return update(player) end
         local num = player:getPlayerNum()
         if not lastRun[num] or getTimestampMs() - lastRun[num] >= LXRB.COALESCE_MS then
-            if pending[num] then
-                pending[num] = nil
-                waiting = waiting - 1
-                if waiting == 0 then Events.OnTick.Remove(flush) end
-            end
+            pending[num] = nil
             return run(num, player)
         end
-        if not pending[num] then
-            waiting = waiting + 1
-            if waiting == 1 then Events.OnTick.Add(flush) end
-        end
         pending[num] = player
+        if not hooked then
+            hooked = true
+            Events.OnTick.Add(flush)
+        end
+    end
+end
+
+-- =====================================================================
+-- Sentarse, ejercicio y giro, por jugador
+-- =====================================================================
+
+-- El original se entera de que alguien se sienta solo por la opcion del menu contextual. Con mando
+-- uno se sienta desde el menu radial del stick, que no pasa por ahi, y al levantarse miraba siempre
+-- al jugador 1. Esto mira a cada uno: sirve para cualquier forma de sentarse.
+local seated = {}
+function LXRB.trackSitting(onStart, onEnd)
+    Events.OnPlayerUpdate.Add(function(player)
+        if player:isFemale() or not player:isLocalPlayer() then return end
+        local num = player:getPlayerNum()
+        -- al empezar a pararse el juego todavia lo da por sentado un momento
+        local sits = player:isSitOnGround() and player:getAnimationStateName() ~= "getup"
+        if sits == (seated[num] == player) then return end
+        if sits then
+            if not player:getModData().RasBodyMod then return end
+            seated[num] = player
+            onStart(player)
+        else
+            seated[num] = nil
+            onEnd(player)
+        end
+    end)
+end
+
+-- Estado del ejercicio de cada uno. owner: la accion (character) o la ventana de ejercicios (player).
+local exercises = {}
+function LXRB.exercise(owner)
+    local num = (owner.character or owner.player):getPlayerNum()
+    exercises[num] = exercises[num] or { ending = false, stopped = false }
+    return exercises[num]
+end
+
+-- El teclado es de quien no tiene mando. nil si todos juegan con mando.
+function LXRB.keyboardPlayer()
+    for num = 0, 3 do
+        local player = getSpecificPlayer(num)
+        if player and player:getJoypadBind() == -1 then return player end
+    end
+    return nil
+end
+
+-- Girar en el lugar con un toque corto. El original lo deduce de las teclas WASD; con mando se mira
+-- si el personaje esta girando quieto. No cuenta el giro que queda al frenar despues de caminar.
+LXRB.TAP_MS = 200
+LXRB.TURN_MS = 655 -- lo que dura el giro, el mismo tiempo que usa el original
+local turns = {}
+function LXRB.trackTurning(isValid, equip)
+    Events.OnPlayerUpdate.Add(function(player)
+        if player:isFemale() or not player:isLocalPlayer() or player:getJoypadBind() == -1 then return end
+        if SandboxVars.RasBodyMod.PerformanceMode then return end
+        local data = player:getModData().RasBodyMod
+        if not data then return end
+        local num, now = player:getPlayerNum(), getTimestampMs()
+        local t = turns[num]
+        if not t then t = {}; turns[num] = t end
+        local moving = player:isPlayerMoving()
+        if moving then
+            t.since = t.since or now
+            if now - t.since >= LXRB.TAP_MS then t.walked = true end
+        else
+            t.since = nil
+        end
+        local turning = not moving and player:isTurning()
+        if turning and not t.walked and not player:isAiming() and not player:isSneaking()
+            and not player:isSitOnGround() and not player:getVehicle() then
+            if t.untilMs then
+                t.untilMs = now + LXRB.TURN_MS
+            elseif data.PlayerMode == "default" and isValid(player) then
+                t.untilMs = now + LXRB.TURN_MS
+                data.PlayerMode = "turn"
+                equip(player)
+            end
+        elseif not turning and not moving then
+            t.walked = false
+        end
+        if t.untilMs and (now >= t.untilMs or t.walked) then
+            t.untilMs = nil
+            if data.PlayerMode == "turn" then
+                data.PlayerMode = "default"
+                equip(player)
+            end
+        end
+    end)
+end
+
+-- =====================================================================
+-- Menus con mando
+-- =====================================================================
+
+-- Le da el mando de ese jugador al menu que abrio `panel`, igual que hace el juego en los suyos.
+function LXRB.focusMenu(panel, context)
+    if not JoypadState.players[panel.playerNum + 1] or context.numOptions <= 1 then return end
+    context.origin = panel
+    context.mouseOver = 1
+    setJoypadFocus(panel.playerNum, context)
+end
+
+-- El boton de vello va entre la barba y los libros, como se lo ve en la ficha.
+function LXRB.addBodyHairRow(screen)
+    if not screen.bodyHairButton then return end
+    local rows, current = screen.joypadButtonsY, screen.joypadButtons
+    screen:insertNewLineOfButtons(screen.bodyHairButton)
+    local last = #rows
+    if last > 1 then rows[last], rows[last - 1] = rows[last - 1], rows[last] end
+    screen.joypadButtons = current
+end
+
+-- Los selectores del panel de vello, de arriba hacia abajo.
+function LXRB.byHeight(combos)
+    local list = {}
+    for _, combo in pairs(combos or {}) do list[#list + 1] = combo end
+    table.sort(list, function(a, b) return a:getY() < b:getY() end)
+    return list
+end
+
+-- Con ra's Body la pantalla queda: avatar, personaje, vello, ropa. El juego no sabe del panel de vello.
+function LXRB.linkCreationPanels(main)
+    local hair = main.bodyHairPanel
+    if not hair then return end
+    local avatar, character, clothing, preset = main.avatarPanel, main.characterPanel, main.clothingPanel, main.presetPanel
+    avatar.joypadNavigate = { right = character, down = preset, parent = main }
+    character.joypadNavigate = { left = avatar, right = hair, down = preset, parent = main }
+    hair.joypadNavigate = { left = character, right = clothing, down = preset, parent = main }
+    clothing.joypadNavigate = { left = hair, down = preset, parent = main }
+end
+
+-- "Quitar todo" con X mientras el mando esta en la ropa.
+function LXRB.removeAllWithX(panel, button)
+    local gain, lose = panel.onGainJoypadFocus, panel.onLoseJoypadFocus
+    button.joypadTextureWH = 20 -- el boton del autor es angosto: con el dibujo normal el texto se sale
+    panel.onGainJoypadFocus = function(self, joypadData)
+        gain(self, joypadData)
+        self:setISButtonForX(button)
+    end
+    panel.onLoseJoypadFocus = function(self, joypadData)
+        self:clearISButtonX()
+        lose(self, joypadData)
     end
 end
